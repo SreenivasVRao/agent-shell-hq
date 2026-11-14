@@ -45,6 +45,7 @@ pointing to `my/agent-shell-share-project-file' and
     (agent-shell-hq-toggle-kill-current                      . "kill")
     (agent-shell-hq-toggle-refresh                           . "refresh")
     (agent-shell-hq-toggle-new-shell                         . "new shell")
+    (agent-shell-hq-toggle-fork-current                      . "fork")
     (agent-shell-hq-toggle                                   . "quit"))
   "Command/description pairs shown in the sidebar's bottom hint footer.")
 
@@ -112,6 +113,7 @@ Intentionally dim — just enough to show position without glare.")
     (define-key map (kbd "K")             #'agent-shell-hq-toggle-kill-current)
     (define-key map (kbd "g")             #'agent-shell-hq-toggle-refresh)
     (define-key map (kbd "s")             #'agent-shell-hq-toggle-new-shell)
+    (define-key map (kbd "c")             #'agent-shell-hq-toggle-fork-current)
     (define-key map (kbd "C-g")           #'agent-shell-hq-toggle)
     (define-key map (kbd "q")             #'agent-shell-hq-toggle)
     (define-key map (kbd "<mouse-1>")     #'agent-shell-hq-toggle-mouse-select)
@@ -502,6 +504,28 @@ On a project header: toggle collapse."
       (select-window sidebar-win)
       (agent-shell-hq-toggle-refresh))))
 
+(defun agent-shell-hq-toggle-fork-current ()
+  "Fork the highlighted session's conversation into a new shell."
+  (interactive)
+  (when-let* ((entry     (nth agent-shell-hq-toggle--current-idx
+                              agent-shell-hq-toggle--entries))
+              ((eq (plist-get entry :type) 'buffer))
+              (shell-buf (plist-get entry :buffer))
+              ((buffer-live-p shell-buf)))
+    (let ((before      (agent-shell-buffers))
+          (saved-wconf (current-window-configuration)))
+      (with-current-buffer shell-buf
+        (agent-shell-fork))
+      (set-window-configuration saved-wconf)
+      (when-let* ((after    (agent-shell-buffers))
+                  (new-buf  (seq-find (lambda (b) (not (memq b before))) after))
+                  ((buffer-live-p new-buf))
+                  ((window-live-p agent-shell-hq-toggle--main-window)))
+        (set-window-buffer agent-shell-hq-toggle--main-window new-buf)))
+    (when-let ((sidebar-win (get-buffer-window agent-shell-hq-toggle--sidebar-name)))
+      (select-window sidebar-win)
+      (agent-shell-hq-toggle-refresh))))
+
 ;;;; Workspace setup / teardown
 
 (defun agent-shell-hq-toggle--setup (&optional origin-buf)
@@ -575,6 +599,7 @@ Sidebar keys:
   K      kill current session + terminal
   g      refresh buffer list
   s      new agent-shell in current project
+  c      fork current session into a new shell
   q      quit (return to previous perspective)"
   (interactive)
   (unless (bound-and-true-p persp-mode)

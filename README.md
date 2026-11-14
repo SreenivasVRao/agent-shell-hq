@@ -17,17 +17,18 @@ Calling `agent-shell-hq-toggle` again returns you to your previous workspace.
 
 **Sidebar keys:**
 
-| Key       | Action                             |
-|-----------|------------------------------------|
-| `n` / `j` | Next entry, preview buffer         |
-| `p` / `k` | Previous entry, preview buffer     |
-| `RET`     | Focus selected buffer              |
-| `TAB`     | Collapse / expand project group    |
-| `r`       | Label (rename) session             |
-| `g`       | Refresh buffer list                |
-| `s`       | New agent-shell in project         |
-| `q`       | Quit, return to previous workspace |
-| `?`       | Show keybinding help               |
+| Key       | Action                                |
+|-----------|---------------------------------------|
+| `n` / `j` | Next entry, preview buffer            |
+| `p` / `k` | Previous entry, preview buffer        |
+| `RET`     | Focus selected buffer                 |
+| `TAB`     | Collapse / expand project group       |
+| `r`       | Label (rename) session                |
+| `g`       | Refresh buffer list                   |
+| `s`       | New agent-shell in project            |
+| `c`       | Fork current session into a new shell |
+| `q`       | Quit, return to previous workspace    |
+| `?`       | Show keybinding help                  |
 
 Mouse clicks and double-clicks are also supported.
 
