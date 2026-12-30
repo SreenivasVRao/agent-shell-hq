@@ -10,6 +10,7 @@
 (require 'agent-shell)
 (require 'agent-shell-viewport)
 (require 'cl-lib)
+(require 'map)
 (require 'posframe)
 
 ;;;; Customization
@@ -238,7 +239,91 @@ Returns 0 when ORIGIN-ROOT is nil or matches no group."
                     return (- idx (length buffers))))
       0))
 
+;;;; Session tree
+
+(defvar-local agent-shell-hq--transcript-parent nil
+  "Cached (TRANSCRIPT-FILE . PARENT-ID) for this shell buffer.
+Keeps each transcript from being read more than once.")
+
+(defun agent-shell-hq--transcript-parent-id (buf)
+  "Return the parent session id recorded in BUF's transcript, or nil.
+`agent-shell' writes a `forked_from' field to a fork's transcript, which
+outlives the shell, so sessions resumed later can still be placed."
+  (with-current-buffer buf
+    (when-let* ((file (bound-and-true-p agent-shell--transcript-file)))
+      (unless (equal file (car agent-shell-hq--transcript-parent))
+        (setq agent-shell-hq--transcript-parent
+              (cons file
+                    (ignore-errors
+                      (with-temp-buffer
+                        (insert-file-contents file nil 0 4096)
+                        (when-let* (((looking-at "---\n"))
+                                    (end (save-excursion
+                                           (search-forward "\n---\n" nil t)))
+                                    ((re-search-forward
+                                      "^forked_from: \"\\([^\"\n]+\\)\"$" end t)))
+                          (match-string 1)))))))
+      (cdr agent-shell-hq--transcript-parent))))
+
+(defun agent-shell-hq--session-id (buf)
+  "Return the session id of shell buffer BUF, or nil when it has none yet."
+  (let ((state (buffer-local-value 'agent-shell--state buf)))
+    (or (map-nested-elt state '(:session :id))
+        (map-elt state :resume-session-id))))
+
+(defun agent-shell-hq--parent-session-id (buf)
+  "Return the id of the session that BUF's session came from, or nil.
+This is the only place that knows how a parent is recorded."
+  (or (map-elt (buffer-local-value 'agent-shell--state buf) :fork-session-id)
+      (agent-shell-hq--transcript-parent-id buf)))
+
+(defun agent-shell-hq--session-tree (bufs)
+  "Arrange BUFS into a list of (BUF . CHILDREN) nodes, keeping their order.
+CHILDREN is a list of nodes of the same form.  A session whose parent is
+not in BUFS (killed, not open, or in another project) is a top-level node."
+  (let ((by-id (make-hash-table :test 'equal))
+        (children (make-hash-table :test 'eq))
+        (seen nil)
+        (tops nil))
+    (dolist (buf bufs)
+      (when-let* ((id (agent-shell-hq--session-id buf)))
+        (unless (gethash id by-id)
+          (puthash id buf by-id))))
+    (dolist (buf bufs)
+      (let* ((parent-id (agent-shell-hq--parent-session-id buf))
+             (parent (and parent-id (gethash parent-id by-id))))
+        (if (and parent (not (eq parent buf)))
+            (push buf (gethash parent children))
+          (push buf tops))))
+    (cl-labels ((node (buf)
+                  (push buf seen)
+                  (cons buf (cl-loop for child in (reverse (gethash buf children))
+                                     unless (memq child seen)
+                                     collect (node child)))))
+      (let ((nodes (mapcar #'node (nreverse tops))))
+        ;; Sessions that name each other as parent hang off no top-level
+        ;; node; list them anyway rather than lose them.
+        (dolist (buf bufs)
+          (unless (memq buf seen)
+            (setq nodes (append nodes (list (node buf))))))
+        nodes))))
+
 ;;;; Rendering
+
+(defun agent-shell-hq-peek--insert-node (node depth)
+  "Insert the session tree NODE, indented for DEPTH, and its children."
+  (let ((buf (car node)))
+    (push (list :buffer buf) agent-shell-hq-peek--entries)
+    (insert (propertize
+             (concat "      "
+                     (make-string (* 2 depth) ?\s)
+                     (agent-shell-hq--icon (agent-shell-hq-peek--buffer-state buf))
+                     " "
+                     (buffer-name buf)
+                     "\n")
+             'agent-shell-hq-peek-buffer buf))
+    (dolist (child (cdr node))
+      (agent-shell-hq-peek--insert-node child (1+ depth)))))
 
 (defun agent-shell-hq-peek--render (groups)
   "Render GROUPS into the peek buffer."
@@ -253,18 +338,8 @@ Returns 0 when ORIGIN-ROOT is nil or matches no group."
           (insert (propertize (concat "    " pname "\n")
                               'face 'agent-shell-hq-peek-project
                               'agent-shell-hq-peek-header t))
-           (dolist (buf bufs)
-             (let* ((state (agent-shell-hq-peek--buffer-state buf))
-                    (icon  (agent-shell-hq--icon state))
-                    (bname (buffer-name buf)))
-                (push (list :buffer buf) agent-shell-hq-peek--entries)
-                (insert (propertize
-                         (concat "      "
-                                 icon
-                                 " "
-                                 bname
-                                 "\n")
-                        'agent-shell-hq-peek-buffer buf))))
+          (dolist (node (agent-shell-hq--session-tree bufs))
+            (agent-shell-hq-peek--insert-node node 0))
           (insert "\n")))
       (insert (propertize "    n/p navigate   RET select   q quit\n" 'face 'shadow))
       (insert "\n")

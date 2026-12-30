@@ -40,6 +40,7 @@ pointing to `my/agent-shell-share-project-file' and
   '(((agent-shell-hq-toggle-next agent-shell-hq-toggle-prev) . "navigate")
     (agent-shell-hq-toggle-select                            . "select")
     (agent-shell-hq-toggle-collapse                          . "collapse")
+    (agent-shell-hq-toggle-collapse-project                  . "collapse project")
     (agent-shell-hq-toggle-label-current                     . "label")
     (agent-shell-hq-toggle-label-all                         . "label all")
     (agent-shell-hq-toggle-kill-current                      . "kill")
@@ -66,6 +67,9 @@ pointing to `my/agent-shell-share-project-file' and
 (defvar agent-shell-hq-toggle--collapsed nil
   "List of project roots currently collapsed.")
 
+(defvar agent-shell-hq-toggle--collapsed-sessions nil
+  "List of shell buffers whose child sessions are currently hidden.")
+
 (defvar agent-shell-hq-toggle--main-window nil
   "The main content window in the toggle workspace.")
 
@@ -73,7 +77,8 @@ pointing to `my/agent-shell-share-project-file' and
   "Repeating timer that auto-refreshes the sidebar when buffer states change.")
 
 (defvar agent-shell-hq-toggle--state-snapshot nil
-  "Alist of (buffer . state) captured at last render, used to detect state changes.")
+  "List of (buffer state session-id parent-id) captured at last render.
+Used to detect changes that need a re-render.")
 
 ;;;; Faces
 
@@ -108,6 +113,7 @@ Intentionally dim — just enough to show position without glare.")
     (define-key map (kbd "p")             #'agent-shell-hq-toggle-prev)
     (define-key map (kbd "RET")           #'agent-shell-hq-toggle-select)
     (define-key map (kbd "TAB")           #'agent-shell-hq-toggle-collapse)
+    (define-key map (kbd "<backtab>")     #'agent-shell-hq-toggle-collapse-project)
     (define-key map (kbd "r")             #'agent-shell-hq-toggle-label-current)
     (define-key map (kbd "R")             #'agent-shell-hq-toggle-label-all)
     (define-key map (kbd "K")             #'agent-shell-hq-toggle-kill-current)
@@ -193,17 +199,21 @@ and other persp-mode-aware pickers only show agent-shell sessions."
 ;;;; Auto-refresh helpers
 
 (defun agent-shell-hq-toggle--capture-states ()
-  "Return alist of (buffer . state), sorted by buffer name for stable comparison.
+  "Return (buffer state session-id parent-id) lists, sorted by buffer name.
+The ids are included because they decide where a session sits in the tree.
 Sorting by name rather than using the raw MRU order from `agent-shell-buffers'
 prevents false positives in `agent-shell-hq-toggle--maybe-refresh': buffer
 accesses change MRU order but not actual busy/idle/blocked/dead state."
   (sort (mapcar (lambda (buf)
-                  (cons buf (agent-shell-hq-peek--buffer-state buf)))
+                  (list buf
+                        (agent-shell-hq-peek--buffer-state buf)
+                        (agent-shell-hq--session-id buf)
+                        (agent-shell-hq--parent-session-id buf)))
                 (agent-shell-buffers))
         (lambda (a b) (string< (buffer-name (car a)) (buffer-name (car b))))))
 
 (defun agent-shell-hq-toggle--maybe-refresh ()
-  "Re-render the sidebar only when at least one buffer state has changed."
+  "Re-render the sidebar only when a buffer's state or place has changed."
   (when (get-buffer agent-shell-hq-toggle--sidebar-name)
     (let ((current (agent-shell-hq-toggle--capture-states)))
       (unless (equal current agent-shell-hq-toggle--state-snapshot)
@@ -286,6 +296,39 @@ against the bottom of the sidebar window regardless of session count."
               (propertize (cdr hint) 'face 'agent-shell-hq-toggle-hint-desc)
               "\n"))))
 
+(defun agent-shell-hq-toggle--insert-node (node root depth)
+  "Insert the session tree NODE of project ROOT, indented for DEPTH.
+A session with children gets a fold arrow; when it is collapsed, its
+children are left out and their number is shown instead."
+  (let* ((buf       (car node))
+         (children  (cdr node))
+         (collapsed (and children
+                         (memq buf agent-shell-hq-toggle--collapsed-sessions))))
+    (push (list :type 'buffer :buffer buf :root root
+                :children (and children t))
+          agent-shell-hq-toggle--entries)
+    (insert (propertize
+             (concat (make-string (+ 2 (* 2 depth)) ?\s)
+                     (cond (collapsed "▸ ") (children "▾ ") (t "  "))
+                     (agent-shell-hq--icon (agent-shell-hq-peek--buffer-state buf))
+                     " "
+                     (buffer-name buf)
+                     (if collapsed
+                         (propertize
+                          (format " (%d)" (agent-shell-hq-toggle--count-nodes children))
+                          'face 'shadow)
+                       "")
+                     "\n")
+             'agent-shell-hq-toggle-buffer buf))
+    (unless collapsed
+      (dolist (child children)
+        (agent-shell-hq-toggle--insert-node child root (1+ depth))))))
+
+(defun agent-shell-hq-toggle--count-nodes (nodes)
+  "Return the number of sessions in the session tree NODES."
+  (cl-loop for node in nodes
+           sum (1+ (agent-shell-hq-toggle--count-nodes (cdr node)))))
+
 (defun agent-shell-hq-toggle--render ()
   "Render the sidebar buffer and rebuild the entries list."
   (let ((groups (agent-shell-hq-peek--grouped-buffers)))
@@ -309,19 +352,8 @@ against the bottom of the sidebar window regardless of session count."
                      'face 'agent-shell-hq-toggle-project
                      'agent-shell-hq-toggle-root root))
             (unless collapsed
-              (dolist (buf bufs)
-                 (let* ((state (agent-shell-hq-peek--buffer-state buf))
-                        (icon  (agent-shell-hq--icon state))
-                        (bname (buffer-name buf)))
-                   (push (list :type 'buffer :buffer buf :root root)
-                         agent-shell-hq-toggle--entries)
-                    (insert (propertize
-                             (concat "    "
-                                     icon
-                                     " "
-                                     bname
-                                     "\n")
-                             'agent-shell-hq-toggle-buffer buf)))))
+              (dolist (node (agent-shell-hq--session-tree bufs))
+                (agent-shell-hq-toggle--insert-node node root 0)))
             (insert "\n")))
         (agent-shell-hq-toggle--insert-hint-footer)
         (setq agent-shell-hq-toggle--entries
@@ -426,6 +458,24 @@ On a project header: toggle collapse."
         (select-window agent-shell-hq-toggle--main-window)))))
 
 (defun agent-shell-hq-toggle-collapse ()
+  "Toggle collapse of the current entry.
+On a session with child sessions, hide or show them.  On any other
+entry, toggle the project group."
+  (interactive)
+  (let* ((entry (nth agent-shell-hq-toggle--current-idx
+                     agent-shell-hq-toggle--entries))
+         (buf   (plist-get entry :buffer)))
+    (if (not (plist-get entry :children))
+        (agent-shell-hq-toggle-collapse-project)
+      (setq agent-shell-hq-toggle--collapsed-sessions
+            (if (memq buf agent-shell-hq-toggle--collapsed-sessions)
+                (delq buf agent-shell-hq-toggle--collapsed-sessions)
+              (cons buf agent-shell-hq-toggle--collapsed-sessions)))
+      (agent-shell-hq-toggle--render)
+      (agent-shell-hq-toggle--restore-idx buf)
+      (agent-shell-hq-toggle--highlight agent-shell-hq-toggle--current-idx))))
+
+(defun agent-shell-hq-toggle-collapse-project ()
   "Toggle collapse of the current entry's project group."
   (interactive)
   (when-let* ((entry (nth agent-shell-hq-toggle--current-idx
@@ -516,6 +566,9 @@ On a project header: toggle collapse."
           (saved-wconf (current-window-configuration)))
       (with-current-buffer shell-buf
         (agent-shell-fork))
+      ;; The fork is a child of this session, so make sure it shows.
+      (setq agent-shell-hq-toggle--collapsed-sessions
+            (delq shell-buf agent-shell-hq-toggle--collapsed-sessions))
       (set-window-configuration saved-wconf)
       (when-let* ((after    (agent-shell-buffers))
                   (new-buf  (seq-find (lambda (b) (not (memq b before))) after))
@@ -546,7 +599,8 @@ sidebar's initial selection lands on that project's first session."
     (setq agent-shell-hq-toggle--main-window
           (car (seq-filter (lambda (w) (not (eq w sidebar-win)))
                            (window-list)))))
-  (setq agent-shell-hq-toggle--collapsed nil)
+  (setq agent-shell-hq-toggle--collapsed nil
+        agent-shell-hq-toggle--collapsed-sessions nil)
   (agent-shell-hq-toggle--render)
   (agent-shell-hq-toggle--populate-perspective)
   (let ((initial-idx (agent-shell-hq-toggle--index-for-root
@@ -569,6 +623,7 @@ sidebar's initial selection lands on that project's first session."
         agent-shell-hq-toggle--entries         nil
         agent-shell-hq-toggle--current-idx     0
         agent-shell-hq-toggle--collapsed       nil
+        agent-shell-hq-toggle--collapsed-sessions nil
         agent-shell-hq-toggle--main-window     nil
         agent-shell-hq-toggle--state-snapshot  nil))
 
@@ -587,13 +642,15 @@ sidebar's initial selection lands on that project's first session."
   "Toggle the agent-shell HQ workspace.
 
 Opens a dedicated perspective with a sidebar listing all agent-shell
-buffers grouped by project.  Calling again returns to the previous
+buffers grouped by project, with forks nested under the session they
+came from.  Calling again returns to the previous
 perspective.
 
 Sidebar keys:
   n/p    navigate and preview
   RET    select buffer / toggle project collapse
-  TAB    collapse / expand project group
+  TAB    collapse / expand a session's forks, or else the project group
+  S-TAB  collapse / expand project group
   r      label current session
   R      label all sessions
   K      kill current session + terminal

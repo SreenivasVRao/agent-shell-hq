@@ -122,6 +122,8 @@ Toggles the agent-shell-hq workspace. First call creates/shows it; second call h
 
 - Sidebar entries are backed by `agent-shell-buffers`.
 - Project groupings are collapsible (`▸` / `▾`).
+- Forked sessions are nested under their parent session, to any depth. A session with children is collapsible; when collapsed it shows the number of hidden sessions. Peek shows the same nesting, always expanded.
+- A session whose parent is not open, or is in another project, is listed at the top level of its own project.
 - The current buffer's entry is highlighted in the sidebar.
 - Sidebar is refreshed manually via `g` or automatically after `s` (new shell).
 
@@ -132,7 +134,8 @@ Toggles the agent-shell-hq workspace. First call creates/shows it; second call h
 | `n` / `j`   | Move to next entry and preview                |
 | `p` / `k`   | Move to previous entry and preview            |
 | `RET`       | Select buffer / toggle project collapse       |
-| `TAB`       | Collapse / expand project group               |
+| `TAB`       | Collapse / expand child sessions, else the project group |
+| `S-TAB`     | Collapse / expand project group               |
 | `r`         | Generate session label for highlighted buffer |
 | `g`         | Refresh buffer list                           |
 | `s`         | New agent-shell in current project            |

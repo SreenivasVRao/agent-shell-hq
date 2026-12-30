@@ -42,11 +42,13 @@ All public symbols use the `agent-shell-hq-` prefix; internal helpers use `agent
 
 **Buffer grouping** — `agent-shell-hq-peek--grouped-buffers` returns `(root project-name buffers)` triples sorted alphabetically by project name, with buffers within each group also sorted alphabetically by buffer name.
 
+**Session tree** — `agent-shell-hq--session-tree` (in `agent-shell-hq-peek.el`) arranges one group's buffers into `(buffer . children)` nodes; both peek and toggle draw from it. `agent-shell-hq--parent-session-id` is the only place that knows how a parent is recorded: `:fork-session-id` in the live `agent-shell--state`, or `forked_from` in the transcript frontmatter for resumed sessions (read once per transcript file).
+
 ## Conventions
 
 - `agent-shell-hq-peek` and `agent-shell-hq-label` each define their own `defgroup` (children of `agent-shell`); `agent-shell-hq-toggle`'s `defcustom`s reuse the `agent-shell-hq-peek` group rather than defining a new one.
 - Internal state variables are `defvar` at file top-level; they hold the live UI state for the active posframe or sidebar.
-- Peek refreshes via `post-command-hook` while visible; toggle refreshes explicitly (`agent-shell-hq-toggle-refresh`, e.g. after labelling) and also via a 2s repeating timer (`agent-shell-hq-toggle--refresh-timer`) that re-renders only when a buffer's idle/busy/dead state actually changed, restoring the selected buffer's position afterward.
+- Peek refreshes via `post-command-hook` while visible; toggle refreshes explicitly (`agent-shell-hq-toggle-refresh`, e.g. after labelling) and also via a 2s repeating timer (`agent-shell-hq-toggle--refresh-timer`) that re-renders only when a buffer's idle/busy/dead state, session id or parent actually changed, restoring the selected buffer's position afterward.
 
 ## When making changes
 

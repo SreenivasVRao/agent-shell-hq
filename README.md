@@ -13,6 +13,19 @@ An add-on to [agent-shell](https://github.com/xenodium/agent-shell) that provide
 
 `M-x agent-shell-hq-toggle` opens a dedicated workspace with a sidebar listing all your agent-shell buffers grouped by project. Each buffer shows a live status icon (idle/busy/blocked/dead). Navigating the sidebar immediately previews the selected buffer in the main window.
 
+Forked sessions are nested under the session they came from, and a session with forks can be folded:
+
+```
+ ▾ my-project
+  ▾ ✓ Claude @ my-project
+    ▾ ◔ Claude @ my-project<2>
+        ✓ Claude @ my-project<4>
+      ✓ Claude @ my-project<3>
+    ✓ Codex @ my-project
+```
+
+A fork whose parent isn't open, or belongs to another project, is listed at the top level of its own project. Forks resumed later are placed from the `forked_from` field in their agent-shell transcript, so that needs transcripts on and a recent agent-shell (December 2026 or later).
+
 Calling `agent-shell-hq-toggle` again returns you to your previous workspace.
 
 **Sidebar keys:**
@@ -22,7 +35,8 @@ Calling `agent-shell-hq-toggle` again returns you to your previous workspace.
 | `n` / `j` | Next entry, preview buffer            |
 | `p` / `k` | Previous entry, preview buffer        |
 | `RET`     | Focus selected buffer                 |
-| `TAB`     | Collapse / expand project group       |
+| `TAB`     | Collapse / expand the session's forks, or the project group when it has none |
+| `S-TAB`   | Collapse / expand project group       |
 | `r`       | Label (rename) session                |
 | `g`       | Refresh buffer list                   |
 | `s`       | New agent-shell in project            |
